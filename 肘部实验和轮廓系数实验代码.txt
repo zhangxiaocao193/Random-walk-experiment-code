@@ -1,0 +1,100 @@
+Table A3
+Pseudocode for Selecting K and K-Means Clustering of Visit Counts
+
+Algorithm:
+  Determine optimal number of clusters (k) using Elbow Method and Silhouette Score,
+  then perform K-Means clustering on standardized visit counts.
+
+Input:
+  - VISIT_CSV      : CSV file containing viewpoint identifiers and total visit counts (columns: point, SUM)
+  - OUT_DIR        : output directory for saved figures and results
+  - K_RANGE        : integer range of k values to test for model selection (e.g., 1..10)
+  - RANDOM_STATE   : random seed for reproducibility (e.g., 42)
+  - SELECTED_K     : final chosen number of clusters (determined by Elbow / Silhouette analysis)
+
+Preprocess / Setup:
+  1. Create OUT_DIR if it does not exist.
+  2. Import required libraries: pandas, numpy, matplotlib.pyplot, sklearn.cluster.KMeans, sklearn.preprocessing.StandardScaler, sklearn.metrics.silhouette_score.
+  3. Read VISIT_CSV -> DataFrame `data`.
+  4. Validate required columns: ensure `point` and `SUM` exist; if missing -> raise error or log and exit.
+  5. Inspect data for missing or invalid entries and handle them (drop or impute) as needed.
+
+Standardization:
+  6. Initialize StandardScaler -> `scaler`.
+  7. Compute standardized visit counts:
+       - `data['scaled_visit_count'] = scaler.fit_transform(data[['SUM']])`
+       - This yields z-scored values (mean=0, std=1) for clustering input.
+
+Elbow Method (inertia) for candidate k selection:
+  8. Initialize empty list `inertia = []`.
+  9. For each k in K_RANGE (e.g., 1..10):
+       a. Initialize KMeans with `n_clusters=k`, `random_state=RANDOM_STATE`.
+       b. Fit on `data[['scaled_visit_count']]`.
+       c. Record `inertia.append(kmeans.inertia_)` (sum of squared distances to centroids).
+ 10. Plot `inertia` vs `K_RANGE`:
+       - X-axis: number of clusters (k)
+       - Y-axis: inertia (SSE)
+       - Save figure to OUT_DIR (e.g., "elbow_inertia.png")
+ 11. Inspect elbow plot to identify a "bend" indicating diminishing returns.
+
+Silhouette Score for cluster quality assessment:
+ 12. Initialize empty list `silhouette_scores = []`.
+ 13. For each k in K_RANGE where k >= 2:
+       a. Initialize KMeans with `n_clusters=k`, `random_state=RANDOM_STATE`.
+       b. Compute `labels = kmeans.fit_predict(data[['scaled_visit_count']])`.
+       c. Compute `score = silhouette_score(data[['scaled_visit_count']], labels)`.
+       d. Append `silhouette_scores.append(score)`.
+ 14. Plot `silhouette_scores` vs K (k >= 2):
+       - X-axis: number of clusters
+       - Y-axis: silhouette score (range [-1,1])
+       - Save figure to OUT_DIR (e.g., "silhouette_scores.png")
+ 15. Inspect silhouette plot: higher score indicates more cohesive and separated clusters.
+
+Select final k:
+ 16. Combine visual/metric evidence from Elbow and Silhouette analyses:
+       - Choose `SELECTED_K` based on elbow location and highest/near-high silhouette score,
+         with subject-matter considerations (interpretability, cluster sizes).
+ 17. (Optionally) record reason for chosen k in log/README.
+
+Final K-Means clustering:
+ 18. Initialize KMeans with `n_clusters=SELECTED_K`, `random_state=RANDOM_STATE`.
+ 19. Fit and predict on standardized data:
+       - `data['cluster'] = kmeans.fit_predict(data[['scaled_visit_count']])`
+ 20. (Optional) compute per-cluster summaries:
+       - For each cluster c in 0..SELECTED_K-1:
+           * `cluster_n = len(data[data['cluster']==c])`
+           * `cluster_mean_SUM = data[data['cluster']==c]['SUM'].mean()`
+           * `cluster_std_SUM = data[data['cluster']==c]['SUM'].std()`
+           * record cluster summary table.
+
+Export results:
+ 21. Save full `data` (including columns: point, SUM, scaled_visit_count, cluster) to Excel:
+       - `data.to_excel(os.path.join(OUT_DIR, "K_means_results.xlsx"), index=False)`
+ 22. Save clustering figures:
+       - elbow_inertia.png
+       - silhouette_scores.png
+       - cluster_scatter.png (see Visualization below)
+ 23. Log saved file paths and cluster summary statistics to console or a report file.
+
+Visualization:
+ 24. Create scatter plot for visualization:
+       - X-axis: `point` (or sequential index if `point` not numeric)
+       - Y-axis: `SUM`
+       - Color by `cluster` (categorical colormap, e.g., 'viridis')
+       - Configure marker size, alpha, title, axis labels, colorbar/legend
+ 25. Save plot to OUT_DIR (e.g., "kmeans_visitcount_scatter.png").
+
+Outputs:
+  - K_means_results.xlsx        # table with columns: point, SUM, scaled_visit_count, cluster
+  - elbow_inertia.png           # Elbow method plot
+  - silhouette_scores.png       # Silhouette score plot
+  - kmeans_visitcount_scatter.png  # visualization of cluster assignments
+  - Console/log with cluster summaries and chosen k rationale
+
+Notes / Implementation details:
+  - Standardization mitigates scale effects; if SUM is heavily skewed consider log-transform before scaling.
+  - Use multiple random initializations (set `n_init` in KMeans) for stability; default n_init in recent sklearn is robust but explicit setting is recommended.
+  - Silhouette score requires at least 2 clusters; do not compute for k=1.
+  - For reproducibility set `random_state`; to evaluate stability, repeat clustering with different seeds and compare.
+  - If cluster sizes are extremely imbalanced, consider alternative clustering algorithms (e.g., DBSCAN, Gaussian Mixture Models) or preprocessing (winsorization).
+  - Document all preprocessing steps, chosen K_RANGE, and final selection rationale in the experiment log or manuscript appendix.

@@ -1,0 +1,106 @@
+Table A1
+Pseudocode for Random-Walk on Road Network (viewpoint visit simulation)
+
+Algorithm: Random-walk on Road Network for Viewpoint Visit Statistics
+
+Input:
+  - view_csv           : CSV of viewpoints with columns (POINT_X, POINT_Y, move probability, ...)
+  - road_shp           : shapefile of road network (lines)
+  - OUT_DIR            : output directory
+  - NUM_SUBJECTS       : number of simulated agents
+  - NUM_STEPS          : steps per agent
+  - random_seed        : random seed for reproducibility
+
+Preprocess:
+  1. Read viewpoint CSV -> vp_df; drop invalid coordinates.
+  2. Create vp_gdf (GeoDataFrame) with CRS = EPSG:4326.
+  3. Read road shapefile -> roads_gdf; if CRS != EPSG:4326, reproject to EPSG:4326.
+  4. Compute and print bounds for diagnostics (roads.total_bounds, vp_gdf.total_bounds).
+  5. Extract view_probs from vp_gdf (default all ones if missing).
+
+Build road network:
+  6. Initialize empty graph G (NetworkX).
+  7. For each road geometry in roads_gdf:
+       - If LineString: for each segment (node_i, node_{i+1}):
+           * compute edge length = haversine_distance(node_i, node_{i+1})  # in km
+           * add edge (node_i, node_{i+1}) with weight=length
+       - If MultiLineString: iterate lines and do the same.
+  8. Return road_network G.
+
+Snap viewpoints to network:
+  9. For each viewpoint point in vp_gdf.geometry:
+       - find nearest road node = argmin_node haversine_distance(point, node)
+       - add viewpoint as a node to G: node_v = (point.x, point.y)
+       - add edge (node_v, nearest_node) with weight = haversine_distance(point, nearest_node)
+ 10. Now G contains road nodes + viewpoint nodes connected to network.
+
+Distance matrix among viewpoints:
+ 11. Build list view_nodes = [point_0, ..., point_n-1]
+ 12. For i in 0..n-1:
+       For j in i+1..n-1:
+         dist = haversine_distance(view_nodes[i], view_nodes[j])  # km
+         distance_matrix[i,j] = distance_matrix[j,i] = dist
+
+Random-walk on road network (single agent):
+ 13. Function random_walk_along_roads(view_nodes, view_probs, distance_matrix, G, viewpoint_road_nodes, steps):
+       - Initialize visits = zeros(n)
+       - Choose random starting viewpoint index cur_idx
+       - cur_node = coordinates of cur_idx
+       - path_coords = [cur_node]; path_viewpoint_indices = [cur_idx]
+       - Loop t in 1..steps:
+           * visits[cur_idx] += 1
+           * compute dists = distance_matrix[cur_idx]; set self-dist = inf
+           * alpha = 1 / (mean(dists[dists < inf]) + eps)
+           * dist_factor = exp(-alpha * dists)
+           * probs = dist_factor * view_probs; probs[self] = 0
+           * if probs.sum() == 0: set probs to uniform over other points
+           * normalize probs -> probabilities
+           * next_idx = random choice from 0..n-1 with p=probabilities
+           * start_node = current node coordinates
+           * end_node = coordinates of next_idx
+           * try:
+               shortest_path = nx.shortest_path(G, source=start_node, target=end_node, weight='weight')
+               append path_coords with shortest_path[1:]
+               append path_viewpoint_indices accordingly
+               cur_node = end_node; cur_idx = next_idx
+             except NetworkXNoPath:
+               # fallback: teleport to end_node
+               append end_node to path_coords; append next_idx to path_viewpoint_indices
+               cur_node = end_node; cur_idx = next_idx
+       - return visits, path_viewpoint_indices, path_coords
+
+Simulation loop:
+ 14. total_visits = zeros(n)
+ 15. For subj in 1..NUM_SUBJECTS:
+       - visits, path_indices, path_coords = random_walk_along_roads(...)
+       - total_visits += visits
+       - store path_indices and path_coords for subj
+       - optionally log progress and timing
+
+Outputs & Postprocessing:
+ 16. Create visit_stats_df with columns:
+       viewpoint_id, longitude, latitude, visit_count = total_visits,
+       visit_frequency = total_visits / total_visits.sum(),
+       move_probability
+ 17. Save visit_stats_df -> OUT_DIR/viewpoint_visit_statistics.csv
+ 18. Save each subject path -> OUT_DIR/subject_XX_path.csv
+ 19. Generate and save visualizations:
+       - all_subjects_paths_road_network.png/pdf (simplify paths to reduce memory)
+       - subject_XX_road_network_path.png for each subject (simplified)
+       - aggregated_visits_heatmap_improved.png/pdf (use LogNorm, custom colormap)
+ 20. Save total_visits.csv and experiment_report.txt including parameters and summary stats.
+
+Output:
+  - viewpoint_visit_statistics.csv
+  - total_visits.csv
+  - subject_XX_path.csv (per subject)
+  - all_subjects_paths_road_network.png
+  - subject_XX_road_network_path.png (per subject)
+  - aggregated_visits_heatmap_improved.png / .pdf
+  - experiment_report.txt
+
+Notes / Implementation details:
+  - Distances computed via haversine (returns km). If you need meters, multiply by 1000.
+  - All spatial operations are done in EPSG:4326 in this implementation; for metric computations consider projecting to an appropriate local CRS (e.g., UTM) to avoid distortion.
+  - To reduce memory and plotting load: simplify long paths (e.g., sample every 10th point) and use lower DPI for large maps.
+  - Use matplotlib backend 'Agg' in headless environments (matplotlib.use('Agg')) to avoid GUI memory errors.

@@ -1,0 +1,84 @@
+Table A1
+Pseudocode for DBSCAN Sensitivity Analysis on Geospatial Points
+
+Algorithm: DBSCAN sensitivity analysis over multiple ε values (precomputed distance matrix)
+
+Input:
+  - POINT_CSV       : CSV with point coordinates (POINT_X, POINT_Y)
+  - OUT_DIR         : output directory for figures and tables
+  - eps_values      : list of ε values to test (in meters)
+  - min_samples_values : list of min_samples values (integer)
+  - baseline_eps    : a chosen baseline ε for center-shift comparison (e.g., 200)
+  - haversine_radius: Earth radius used in haversine (e.g., 6371 km)  # 注意单位
+
+Preprocess / Setup:
+  1. Create OUT_DIR if not exists.
+  2. Read POINT_CSV -> data frame `data`.
+  3. Extract coordinate array `points = [[POINT_X, POINT_Y], ...]`.
+
+Distance matrix:
+  4. Define haversine_dist(lon1, lat1, lon2, lat2):
+       - convert degrees -> radians
+       - apply haversine formula
+       - return distance (units consistent with radius; script uses km)
+  5. Compute full pairwise distance_matrix (n x n):
+       - for i in 0..n-1:
+           for j in i+1..n-1:
+               dist_matrix[i,j] = dist_matrix[j,i] = haversine_dist(...)
+
+DBSCAN sensitivity loop:
+  6. Initialize empty `summary` list
+  7. For each eps in eps_values:
+       For each min_samples in min_samples_values:
+         a. Instantiate DBSCAN with metric='precomputed' and given eps, min_samples.
+         b. labels = db.fit_predict(distance_matrix)
+         c. Compute n_clusters = number of unique labels excluding -1
+         d. Compute noise_ratio = count(labels == -1) / n
+         e. For each cluster label (excluding -1):
+              - cluster_points = points[labels == label]
+              - center = mean(cluster_points, axis=0)   # arithmetic mean lon/lat
+              - collect centers list
+         f. Append result record:
+              {eps, min_samples, n_clusters, noise_ratio, centers}
+         g. Plot cluster scatter for this eps (use consistent colormap, mark centers)
+
+Save combined figure:
+  8. Arrange subplots (one subplot per eps), save figure: DBSCAN_sensitivity_results.png
+
+Center-shift (quantitative stability):
+  9. Choose base_centers = centers for baseline_eps (e.g., 200)
+ 10. For each result record in summary:
+       - compute mean_center_shift(record_centers, base_centers):
+           * if either list empty -> return NaN
+           * for each base_center:
+               - compute min haversine_dist(base_center, each new_center)
+               - collect these min distances
+           * return mean(min distances)  # average shift across base centers
+       - store mean_center_shift in record
+
+Save summary table:
+ 11. Build summary_df with columns:
+       ['eps(m)', 'min_samples', 'n_clusters', 'noise_ratio', 'mean_center_shift(m)']
+ 12. Save summary_df -> DBSCAN_sensitivity_summary.xlsx
+
+Plot sensitivity metrics:
+ 13. Plot and save:
+       - Cluster count vs ε  -> DBSCAN_cluster_count_vs_eps.png
+       - Noise ratio vs ε    -> DBSCAN_noise_vs_eps.png
+       - Mean center shift vs ε -> DBSCAN_center_shift_vs_eps.png
+
+Outputs:
+  - DBSCAN_sensitivity_results.png          # combined subplot of cluster maps
+  - DBSCAN_sensitivity_summary.xlsx         # table of results
+  - DBSCAN_cluster_count_vs_eps.png
+  - DBSCAN_noise_vs_eps.png
+  - DBSCAN_center_shift_vs_eps.png
+
+Notes / Implementation details:
+  - The script uses a precomputed distance matrix for DBSCAN (metric='precomputed').
+  - haversine_dist in this script returns distances using radius 6371 (kilometers); if ε values are in meters, convert units accordingly (km -> m) or scale ε to km.
+  - Cluster centers computed as arithmetic mean of lon/lat — this is an approximate geographic centroid (suitable for small areas); for larger geographic extent consider projecting to an appropriate metric CRS before averaging.
+  - When plotting many clusters, use consistent color mapping and limit marker sizes to avoid overplotting.
+  - If len(eps_values) is large, consider creating paginated figures or saving each eps to a separate file to avoid giant combined images.
+  - Handle edge cases: empty clusters, all-noise, single-point clusters — record NaN or sentinel values and document in summary.
+  - For reproducibility, record script versions, data snapshot, and exact eps/min_samples tested in the output folder.

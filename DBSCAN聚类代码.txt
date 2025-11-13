@@ -1,0 +1,83 @@
+Table A1
+Pseudocode for DBSCAN clustering, center extraction and nearest-point selection
+
+Algorithm: DBSCAN clustering on geospatial points (precomputed haversine distance matrix)
+
+Input:
+  - INPUT_CSV     : CSV file containing POINT_X (lon), POINT_Y (lat) and optional attributes
+  - OUTPUT_DIR    : directory to save Excel and figure outputs
+  - eps_meters    : DBSCAN radius threshold in meters (e.g., 100)
+  - min_samples   : DBSCAN minimum samples per cluster (e.g., 2)
+  - haversine_R   : Earth radius constant (default 6371 km)
+  - plotting_opts : plotting parameters (figsize, colormap, DPI, marker sizes)
+
+Preprocess / Setup:
+  1. Create OUTPUT_DIR if not exists.
+  2. Read INPUT_CSV -> dataframe `data`.
+  3. Validate required columns: POINT_X, POINT_Y. If missing -> raise error.
+  4. Extract coordinates array `points = [[lon, lat], ...]`.
+
+Distance matrix:
+  5. Define haversine_dist(lat1, lon1, lat2, lon2):
+       - convert degrees -> radians
+       - compute haversine formula
+       - return distance (kilometers)
+  6. Compute full pairwise distance_matrix (n × n):
+       - for i in 0..n-1:
+           for j in i+1..n-1:
+             d = haversine_dist(points[i].lat, points[i].lon, points[j].lat, points[j].lon)
+             dist_matrix[i,j] = dist_matrix[j,i] = d
+
+DBSCAN clustering:
+  7. Convert eps_meters -> eps_km = eps_meters / 1000.
+  8. Run DBSCAN(eps=eps_km, min_samples=min_samples, metric='precomputed') on `dist_matrix`.
+  9. Obtain labels array `labels` (length n): -1 indicates noise; 0..k-1 cluster labels.
+
+Cluster center computation & export:
+ 10. Identify unique_labels = sorted(set(labels)).
+ 11. For each label in unique_labels excluding -1:
+       a. idx_list = indices where labels == label
+       b. cluster_coords = points[idx_list]
+       c. center_lon = mean(cluster_coords[:,0]); center_lat = mean(cluster_coords[:,1])
+       d. append to center_rows: { cluster_id, label, center_x, center_y, n_points }
+ 12. Save center_rows -> OUTPUT_DIR/center_cluster.xlsx
+
+Nearest-point selection per cluster:
+ 13. For each non-noise label:
+       a. idx_list = indices where labels == label
+       b. compute distances from each point in idx_list to cluster center using haversine_dist
+       c. find nearest_global_idx = idx_list[argmin(distances)]
+       d. record nearest point info: { label, cluster_id, Nearest_Point_X, Nearest_Point_Y, Distance_To_Center_km }
+ 14. Save nearest points -> OUTPUT_DIR/nearest_points.xlsx
+
+Visualization:
+ 15. Initialize plotting axes.
+ 16. Prepare color map with N = number of non-noise clusters.
+ 17. For each label in unique_labels:
+       - indices = indices where labels == label
+       - if label == -1: plot points as black small dots (Noise)
+       - else: plot points with assigned cluster color
+ 18. Plot cluster centers as red 'x' markers.
+ 19. Plot nearest points as green hollow circles.
+ 20. Build unique legend (avoid duplicates) and set title/labels.
+ 21. Save figure PNG/PDF -> OUTPUT_DIR/dbscan_clusters.png / .pdf
+ 22. (Optional) Create separate legend figure and save -> OUTPUT_DIR/dbscan_legend.png
+
+Finalization / Logging:
+ 23. Print summary messages: number of clusters, noise ratio, file paths saved.
+ 24. Show or close plots as needed.
+
+Outputs:
+  - OUTPUT_DIR/center_cluster.xlsx
+  - OUTPUT_DIR/nearest_points.xlsx
+  - OUTPUT_DIR/dbscan_clusters.png (.pdf)
+  - OUTPUT_DIR/dbscan_legend.png (optional)
+  - Console/log summary
+
+Notes / Implementation details:
+  - Unit consistency: haversine returns km; convert eps (meters) -> km before DBSCAN.
+  - Center by lon/lat mean is approximate; for large regions prefer projecting to metric CRS before averaging.
+  - Handle edge cases: all-noise (no centers), clusters with single point (center == point).
+  - Use '_nolegend_' or legend-handle deduplication to avoid repeated legend entries.
+  - For plotting many points, reduce marker size or sample points to reduce memory and improve rendering speed.
+  - For reproducibility, record EPS, min_samples, input CSV hash/date and script version in output folder.

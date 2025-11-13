@@ -1,0 +1,182 @@
+Table A4
+Pseudocode for Multi-period Spatial Distribution Analysis of Viewpoints
+
+Algorithm:
+  Comprehensive pipeline to (1) load six time-period viewpoint files, (2) project to metric CRS, (3) compute centrography (standard distance ellipse), global Moran's I, heat metrics (Gini, hotspots), and alternative spatial metrics (convex hull, standard distance, NNI) when ellipse fails, (4) create comparative plots and reports, and (5) save results to Excel and figures.
+
+Input:
+  - data_files : dictionary mapping time-period labels -> CSV file paths (each CSV contains location and visit counts)
+  - SAVE_PATH  : directory where figures and Excel outputs will be saved
+  - UTM selection rule : method to select UTM zone from mean lon/lat (function lonlat_to_utm_crs)
+  - parameters for spatial weights: k for KNN in build_weights_safe (default 5)
+  - hotspot percentile threshold (default 80%)
+
+Preprocess / Setup:
+  1. Create SAVE_PATH if not exists.
+  2. Import libraries: pandas, numpy, geopandas, shapely, matplotlib, sklearn.neighbors.NearestNeighbors, libpysal.weights.DistanceBand, esda.Moran, pointpats.centrography, scipy.spatial.distance, warnings.
+  3. Configure plotting font and warnings suppression.
+
+Helper Functions (definitions):
+  - lonlat_to_utm_crs(lon, lat):
+      * compute UTM zone from lon; return "EPSG:326##" (north) or "EPSG:327##" (south); fallback "EPSG:3857".
+
+  - calculate_centrography(coords_metric, weights=None):
+      * input: Nx2 array of planar coordinates (meters) and optional weights
+      * if N < 3: return NaN/zero fields for ellipse
+      * compute mean center via centrography.mean_center
+      * attempt centrography.ellipse(coords) -> returns (center, angle, a, b)
+      * if ellipse fails or returns degenerate values set ellipse fields to zeros
+      * compute ellipse_area = pi * a * b (m²)
+      * return dict: mean_center, ellipse_center, ellipse_angle, ellipse_major_m, ellipse_minor_m, ellipse_area_m2
+
+  - build_weights_safe(coords, k=5):
+      * input: Nx2 coords in meters
+      * if N < 2: raise error
+      * use NearestNeighbors with n_neighbors = min(k+1, N) to compute kth-nearest distances
+      * set threshold thr = max(kth-distances) (ensures each point has ~k neighbors)
+      * fallback: thr = 10% of max pairwise distance
+      * ensure thr > 0 (fallback to 1000 m)
+      * iteratively attempt DistanceBand(coords, threshold=thr, binary=False), increasing thr by factor until no islands (or max tries)
+      * return spatial weight object w (may still contain islands if unable to remove)
+
+  - calculate_heat_metrics(visit_counts):
+      * input: array-like of visit counts
+      * handle empty/NaN -> return zeros
+      * compute total_visits, mean_visits, std_visits
+      * compute Gini coefficient (discrete sample formula); clamp to [0,1]
+      * compute hotspot_threshold = 80th percentile; hotspot_count = count(values > threshold)
+      * return dict with these values
+
+  - calculate_moran_i(coords_metric, values):
+      * if N < 2 return NaN results
+      * call build_weights_safe(coords_metric) to get w
+      * compute Moran(values, w)
+      * return dict {moran_i, p_value (p_norm), z_score (z_norm), interpretation} where interpretation determined by interpret_moran()
+
+  - interpret_moran(moran_i, p_value):
+      * if NaN -> "calculation failed"
+      * if p_value > 0.05 -> "random"
+      * elif moran_i > 0 -> "significant clustering"
+      * elif moran_i < 0 -> "significant dispersion"
+      * else -> "random"
+
+  - calc_alternative_metrics(coords_metric, visit_counts):
+      * compute convex hull area (m²)
+      * compute standard distance (std of point-to-mean)
+      * compute observed mean nearest neighbor distance via NearestNeighbors (n_neighbors=2) -> obs_mean_nn
+      * compute expected mean NN under CSR: E[r] = 0.5 / sqrt(n / A) where A = hull_area_m2 (or bounding box area fallback)
+      * compute NNI = obs_mean_nn / expected_mean_nn (if defined)
+      * return dict: convex_hull_area_m2, std_distance_m, mean_nearest_neighbor_m, nni
+
+Main Class / Pipeline:
+  - class SpatialDistributionAnalyzer:
+      * __init__(data_files):
+          - iterate data_files items:
+              - read CSV into df
+              - standardize/strip column names
+              - attempt to rename common lon/lat candidates to 'longitude' and 'latitude'
+              - if 'visit_count' not found try to infer from columns containing 'visit' or 'count'
+              - fill missing critical columns with NaN or default visit_count=1 to avoid crash
+              - construct GeoDataFrame gdf = GeoDataFrame(df, geometry=points_from_xy(longitude, latitude), crs="EPSG:4326")
+              - compute mean_lon/lat; determine utm_crs = lonlat_to_utm_crs(mean_lon, mean_lat)
+              - project gdf to utm_crs (fallback to EPSG:3857 on error)
+              - store gdf into self.data[period]
+          - initialize self.results = {}
+
+      * analyze_all_periods():
+          - for each period in self.time_periods:
+              - gdf = self.data[period]; if empty -> fill results[period] with zeros/NaNs and continue
+              - coords_metric = Nx2 array of (x, y) from gdf.geometry (meters)
+              - visit_counts = gdf['visit_count'].fillna(1).astype(float)
+              - centro_res = calculate_centrography(coords_metric, visit_counts)
+              - ellipse_valid = centro_res['ellipse_major_m'] > 0 and centro_res['ellipse_minor_m'] > 0
+              - moran_res = calculate_moran_i(coords_metric, visit_counts)
+              - heat_res = calculate_heat_metrics(visit_counts)
+              - alt_metrics = calc_alternative_metrics(coords_metric, visit_counts)
+              - build result dict with fields:
+                  points_count, mean_center, ellipse_center, ellipse_angle, ellipse_major_m, ellipse_minor_m,
+                  ellipse_area_m2, ellipse_area_km2, ellipse_valid,
+                  moran_i, p_value, z_score, interpretation,
+                  total_visits, mean_visits, std_visits, gini_coefficient, hotspot_count, hotspot_threshold,
+                  convex_hull_area_m2, std_distance_m, mean_nearest_neighbor_m, nni
+              - store result in self.results[period]
+          - print diagnostic summary for each period (CRS, point count, ellipse_valid, ellipse metrics, convex hull area, std_distance, nni)
+          - return self.results
+
+      * create_comparison_table():
+          - for each period, extract reply fields and assemble rows:
+              Time period, points_count, total_visits, mean_visits, moran_i, p_value, interpretation,
+              ellipse_area_km2, ellipse_angle, gini_coefficient, hotspot_count
+          - return pandas DataFrame comparison_table
+
+Visualization & Plots:
+  - create_comprehensive_plots(analyzer):
+      * inputs: analyzer.results and analyzer.time_periods
+      * define helper get_ellipse_km2(res) to prefer ellipse_area_km2, else ellipse_area_m2/1e6, else convex_hull_area_m2/1e6, else 0
+      * create 2x3 matplotlib subplots (figsize e.g., 20x14)
+      * Panel 1 (axes[0,0]): bar plot of Moran's I per period with significance star for p < 0.05
+      * Panel 2 (axes[0,1]): bar (total_visits) + twin y-axis line (mean_visits)
+      * Panel 3 (axes[0,2]): bar (ellipse_area_km2) + twin y-axis line (hotspot_count)
+      * Panel 4 (axes[1,0]): bar of Gini coefficients (add numeric labels)
+      * Panel 5 (axes[1,1]): grouped bar comparing weekday vs weekend Moran for [6,12,18]
+      * Panel 6 (axes[1,2]): radar plot comparing normalized indicators for two representative periods (e.g., weekday12 vs weekend12)
+      * apply tight_layout, save figure PNG and PDF to SAVE_PATH, then close figure
+
+Comparative Analyses & Reporting:
+  - perform_comparative_analysis(analyzer):
+      * compute weekday longitudinal comparisons for transitions: 工作日6→12, 工作日12→18:
+          - moran_change, area_change, heat_change
+          - interpret trend as "increase/decrease", "more dispersed/more concentrated", "hot/colder"
+          - collect weekday_changes list of dicts
+      * compute weekend longitudinal comparisons similarly
+      * compute cross-sectional (horizontal) comparisons at each time point (6,12,18) between weekday and weekend:
+          - compare Moran, area, mean visits, points_count; report text labels (weekday more clustered or weekend more clustered etc.)
+      * return weekday_changes, weekend_changes
+
+  - generate_analysis_report(analyzer, comparison_table):
+      * compile narrative sections:
+          1. Overview: number of periods, total points, total visits, avg visits per viewpoint
+          2. Spatial distribution patterns: identify most_clustered and most_dispersed (prefer p<0.05 results), largest/smallest area
+          3. Temporal trends: print sequences of interpretations for weekday and weekend
+          4. Key findings: list significant clustered periods, random periods, high/low heat periods relative to mean
+          5. Management recommendations: concise bullet points based on patterns
+          6. Composite scoring: normalize indicators (moran, mean_visits, equality, hotspots) and compute weighted score, rank periods
+      * print full report to console (or save to text file if desired)
+
+Save Outputs:
+  - save_results_to_excel(analyzer, comparison_table):
+      * create Excel writer (openpyxl)
+      * save comparison_table to sheet '综合比较'
+      * build detailed_data list with per-period metrics (including both ellipse and alternative metrics), save to sheet '详细指标'
+      * build summary_data with per-period data overview (counts, lon/lat ranges, visit range), save to sheet '数据概览'
+      * compute weekday_changes and weekend_changes via perform_comparative_analysis and save to sheet '对比分析'
+      * close writer and print saved file path
+
+Main execution:
+  if __name__ == "__main__":
+    1. Print start message.
+    2. Validate that all data_files exist; if missing list files and exit with warning.
+    3. Instantiate analyzer = SpatialDistributionAnalyzer(data_files)
+    4. Run results = analyzer.analyze_all_periods()
+    5. Build comparison_table = analyzer.create_comparison_table(); print table preview
+    6. Call create_comprehensive_plots(analyzer)
+    7. Call generate_analysis_report(analyzer, comparison_table)
+    8. Call save_results_to_excel(analyzer, comparison_table)
+    9. Print completion message and SAVE_PATH
+
+Outputs:
+  - SAVE_PATH/综合对比分析图.png  and .pdf
+  - SAVE_PATH/视点空间分析结果.xlsx (sheets: 综合比较, 详细指标, 数据概览, 对比分析)
+  - Console logs and text report (printed)
+  - Optional saved intermediate files (diagnostics) and any per-period GeoDataFrame exports if implemented
+
+Notes / Implementation details:
+  - Projection: computing centrography and distances requires metric CRS (meters). Use UTM where possible; fallback to WebMercator only if necessary. Document chosen CRS per period in logs.
+  - Ellipse robustness: centrography.ellipse may fail for degenerate or near-collinear point sets or small N. Code uses alternative indicators (convex hull area, std distance, NNI) when ellipse invalid.
+  - Spatial weights: DistanceBand threshold selection is adaptive via KNN-derived kth-distance and iterative relaxation to avoid islands. Still validate resulting weight object for isolated observations.
+  - Gini calculation: discrete-sample formula used; ensure handling zero totals and NaNs.
+  - NNI expected value uses hull area; if hull area is zero fallback to bounding-box area with small epsilon to avoid division by zero.
+  - Memory & plotting: close figures after saving; reduce DPI/marker size for large N to avoid rendering memory errors.
+  - Reproducibility: log versioning, exact file paths, parameters (k for weights, hotspot percentile, ellipse tolerance) in saved outputs.
+  - Edge cases: handle empty input files gracefully and record them in results with clear 'no-data' flags.
+

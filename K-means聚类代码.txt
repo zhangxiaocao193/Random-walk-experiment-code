@@ -1,0 +1,63 @@
+Table A2
+Pseudocode for K-Means Clustering of Visit Counts
+
+Algorithm: K-Means clustering on standardized visit counts for viewpoint classification
+
+Input:
+  - VISIT_CSV      : CSV file containing viewpoint identifiers and total visit counts (columns: point, SUM)
+  - OUT_DIR        : output directory for results (Excel, figures)
+  - OUT_FILE       : output Excel filename (e.g., "K_means_results.xlsx")
+  - n_clusters     : desired number of clusters (integer, e.g., 3)
+  - random_state   : random seed for reproducibility (e.g., 42)
+
+Preprocess / Setup:
+  1. Create OUT_DIR if it does not exist.
+  2. Import required libraries: pandas, numpy, matplotlib.pyplot, sklearn.cluster.KMeans, sklearn.preprocessing.StandardScaler.
+  3. Read VISIT_CSV -> DataFrame `data`.
+  4. Validate required columns: ensure `point` and `SUM` exist; if missing -> raise error or log and exit.
+  5. Optionally inspect `data.head()` and `data.info()` to check for missing or invalid rows; handle or drop as needed.
+
+Data standardization:
+  6. Initialize StandardScaler -> `scaler`.
+  7. Compute standardized visit counts:
+       - `data['scaled_visit_count'] = scaler.fit_transform(data[['SUM']])`
+       - Result: column scaled_visit_count has zero mean and unit variance.
+
+K-Means clustering:
+  8. Set clustering parameters: `n_clusters`, `random_state`.
+  9. Initialize KMeans: `kmeans = KMeans(n_clusters=n_clusters, random_state=random_state)`.
+ 10. Fit and predict cluster labels on standardized values:
+       - `data['cluster'] = kmeans.fit_predict(data[['scaled_visit_count']])`
+ 11. (Optional) Compute per-cluster summaries:
+       - for each cluster `c` in 0..n_clusters-1:
+           * `cluster_mean = data[data['cluster']==c]['SUM'].mean()`
+           * `cluster_count = len(data[data['cluster']==c])`
+           * record summary statistics (mean, std, min, max)
+
+Result export:
+ 12. Prepare output path: `OUT_FILE = os.path.join(OUT_DIR, "K_means_results.xlsx")`
+ 13. Save full `data` (including point, SUM, scaled_visit_count, cluster) to Excel:
+       - `data.to_excel(OUT_FILE, index=False)`
+ 14. Log saved file path and basic cluster summary to console.
+
+Visualization:
+ 15. Create scatter plot for visualization:
+       - X-axis: `point` (or an index if `point` not numeric)
+       - Y-axis: `SUM`
+       - Color: `cluster` (categorical colormap, e.g., 'viridis')
+       - Marker size and alpha chosen to avoid overplotting
+ 16. Add title: "K-Means Clustering of Points by Visit Count"
+ 17. Label axes and add colorbar/legend.
+ 18. Save figure to OUT_DIR (e.g., "kmeans_visitcount_scatter.png") and optionally display.
+
+Outputs:
+  - K_means_results.xlsx  # table with columns: point, SUM, scaled_visit_count, cluster
+  - kmeans_visitcount_scatter.png (visualization)
+  - Console/log containing cluster summaries and saved file paths
+
+Notes / Implementation details:
+  - Standardization (z-score) is applied to mitigate scale effects; alternately consider log-transform if SUM distribution is heavy-tailed.
+  - Choice of n_clusters can be guided by elbow method or silhouette score prior to final run.
+  - Use `random_state` for reproducibility; for stability testing run multiple initializations or set `n_init` appropriately.
+  - For large datasets, aggregate by spatial blocks or sample for visualization to reduce rendering load.
+  - Document data preprocessing steps (e.g., outlier handling, missing-value policy) for reproducibility.

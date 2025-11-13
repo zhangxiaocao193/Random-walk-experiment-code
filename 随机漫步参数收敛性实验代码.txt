@@ -1,0 +1,114 @@
+Table A1
+Pseudocode for Random-Walk Convergence Experiment on Road Network
+
+Algorithm: Random-walk Convergence Experiment (road-network based, repeated trials)
+
+Input:
+  - VIEW_CSV      : CSV of viewpoints with columns ["POINT_X","POINT_Y","move probability"]
+  - ROAD_SHP      : Road network shapefile (LineString / MultiLineString)
+  - OUT_DIR       : Output directory
+  - STEPS_LIST    : list of step counts to test (e.g., [10000,20000,...])
+  - SUBJECTS_LIST : list of subject counts to test (e.g., [10,20,50,100])
+  - REPLICATES    : number of independent repeats per (steps, subjects) combination
+  - GLOBAL_RANDOM_SEED : random seed for reproducibility (optional)
+
+Preprocess / Setup:
+  1. Create OUT_DIR if not exists.
+  2. Read VIEW_CSV -> vp_df. Validate required columns.
+  3. Read ROAD_SHP -> roads (GeoDataFrame).
+  4. Build empty graph G (NetworkX).
+  5. Convert each road LineString / MultiLineString into graph edges:
+       - For each segment (v_i, v_{i+1}) add nodes (coordinates tuples) and edge with weight = euclidean distance.
+  6. For each viewpoint p in vp_df:
+       - Find nearest road geometry (use spatial index if available).
+       - Project p onto nearest road => proj_point.
+       - Add node vp_node = (p.x, p.y) and proj_node = (proj_point.x, proj_point.y) to G.
+       - Add edge (vp_node, proj_node) with weight = euclidean(vp_node, proj_node).
+  7. Build lookup maps:
+       - view_nodes : list of viewpoint node tuples
+       - projnode_to_viewidx : mapping projection node -> viewpoint index
+       - viewnode_to_viewidx : mapping viewpoint node -> index
+       - view_probs : array of move probability per viewpoint
+
+Utility functions:
+  A. jensen_shannon(p, q, eps):
+       - ensure p,q >= 0, add eps, normalize
+       - m = 0.5*(p+q)
+       - return 0.5*(KL(p||m) + KL(q||m))
+
+  B. random_walk_single_subject(G, start_node, num_steps, viewnode_to_viewidx, projnode_to_viewidx):
+       - visit_counts = zeros(N_view)
+       - current = start_node
+       - for t in 1..num_steps:
+           * if current is viewnode: visit_counts[ viewnode_to_viewidx[current] ] += 1
+           * elif current is projnode: visit_counts[ projnode_to_viewidx[current] ] += 1
+           * neighbors = list(G.neighbors(current)); if empty -> break
+           * dists = [ G[current][nb]['weight'] for nb in neighbors ]
+           * alpha = 1.0 / (mean(dists) + tiny)
+           * dist_factor = exp(-alpha * dists)
+           * neighbor_prob_adjust = 1 for each neighbor
+             - if neighbor is viewnode or projnode, multiply by view_probs[idx]
+           * combined = dist_factor * neighbor_prob_adjust
+           * if sum(combined) <= 0: probs = uniform
+             else probs = combined / sum(combined)
+           * choose next neighbor by probs -> current = chosen neighbor
+       - after loop, if current is view/proj node increment corresponding count
+       - return visit_counts
+
+  C. run_replicate_experiment(G, view_nodes, projection_nodes, num_subjects, num_steps):
+       - total_visit_counts = zeros(N_view)
+       - for s in 1..num_subjects:
+           * choose random start node from view_nodes
+           * counts = random_walk_single_subject(G, start, num_steps, ...)
+           * total_visit_counts += counts
+       - prob_dist = (total_visit_counts + EPS) / sum(total_visit_counts + EPS)
+       - return total_visit_counts, prob_dist
+
+Main experiment loop:
+  8. Initialize records = [], summary_rows = []
+  9. For each num_steps in STEPS_LIST:
+       For each num_subjects in SUBJECTS_LIST:
+         - dist_list = [], visit_list = []
+         - For r in 0..REPLICATES-1:
+             * total_visits, prob_dist = run_replicate_experiment(G, view_nodes, projection_nodes, num_subjects, num_steps)
+             * append prob_dist to dist_list, append total_visits to visit_list
+             * record raw total_visits for this run (optional)
+         - Compute pairwise metrics across repeats:
+             * For all pairs (i,j) of repeats:
+                 - js = jensen_shannon(dist_list[i], dist_list[j])
+                 - sp = SpearmanCorrelation(dist_list[i], dist_list[j])
+                 - collect js_vals and spear_vals
+         - summary = {
+              steps: num_steps,
+              subjects: num_subjects,
+              replicates: REPLICATES,
+              mean_JS: mean(js_vals),
+              std_JS: std(js_vals),
+              mean_Spearman: mean(spear_vals),
+              std_Spearman: std(spear_vals),
+              time_seconds: elapsed_time_for_combo
+           }
+         - append summary to summary_rows
+
+Outputs:
+  10. Save detailed records (optional) and summary:
+        - OUT_DIR/convergence_summary.csv  <- DataFrame(summary_rows)
+        - per-run visit statistics (optional)
+  11. Save visualizations:
+        - convergence_js_vs_steps.png  (mean_JS ± std error, grouped by subjects)
+        - convergence_spearman_vs_steps.png (mean Spearman ± std, grouped by subjects)
+  12. Save per-subject path CSVs and global heatmap data if generated:
+        - subject_XX_path.csv for each subject
+        - viewpoint_visit_statistics.csv
+        - total_visits.csv
+        - aggregated_visits_heatmap_improved.png / .pdf
+  13. Save experiment_report.txt summarizing settings and key stats
+
+Notes / Implementation tips:
+  - Use spatial index (rtree) to accelerate nearest-road search for viewpoints.
+  - Distances currently computed in coordinate units of input CRS; for metric correctness, project to local metric CRS (e.g., UTM) before building graph if data in degrees.
+  - Set random seed for reproducibility; if not desired, set seed = None.
+  - To reduce memory/plotting cost: simplify long paths (e.g., sample every k-th point) and use lower DPI when saving large maps.
+  - Use matplotlib backend 'Agg' in headless environments: matplotlib.use('Agg').
+  - Choose REPLICATES large enough to estimate convergence reliably (e.g., 10–20).
+  - Interpret mean_JS: lower JS indicates higher similarity (better convergence); Spearman near 1 indicates strong rank agreement.

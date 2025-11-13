@@ -1,0 +1,62 @@
+Table A5
+Pseudocode for Clustering of Viewpoints by Visit Frequency (K-Means Approach)
+Algorithm:
+  Comprehensive pipeline to (1) load viewpoint visit data, (2) standardize visit counts,
+  (3) determine optimal cluster number using the Elbow and Silhouette methods,
+  (4) perform K-Means clustering, (5) visualize and export results.
+
+Input:
+  - data_file : path to CSV file containing viewpoint visit counts (columns include 'point', 'SUM')
+  - output_file : path to save Excel clustering results
+  - n_clusters_range : integer range of candidate clusters (1–10)
+  - random_state : random seed (default 42)
+
+Procedure:
+  1. Import libraries: pandas, numpy, matplotlib.pyplot, sklearn.cluster.KMeans,
+     sklearn.preprocessing.StandardScaler, sklearn.metrics.silhouette_score
+  2. Read data = pd.read_csv(data_file)
+  3. Print data.columns to confirm correct fields
+  4. Standardize visit counts:
+       scaler = StandardScaler()
+       data['scaled_visit_count'] = scaler.fit_transform(data[['SUM']])
+  5. Initialize list inertia = []
+  6. For n_clusters in range(1, 11):
+         kmeans = KMeans(n_clusters=n_clusters, random_state=42)
+         kmeans.fit(data[['scaled_visit_count']])
+         inertia.append(kmeans.inertia_)
+  7. Plot range(1,11) vs inertia (Elbow Method)
+  8. Initialize list silhouette_scores = []
+  9. For n_clusters in range(2, 11):
+         kmeans = KMeans(n_clusters=n_clusters, random_state=42)
+         cluster_labels = kmeans.fit_predict(data[['scaled_visit_count']])
+         score = silhouette_score(data[['scaled_visit_count']], cluster_labels)
+         silhouette_scores.append(score)
+  10. Plot range(2,11) vs silhouette_scores (Silhouette Method)
+  11. Determine optimal n_clusters based on Elbow inflection and max silhouette score (e.g., n_clusters=3)
+  12. Apply final clustering:
+         kmeans = KMeans(n_clusters=n_clusters, random_state=42)
+         data['cluster'] = kmeans.fit_predict(data[['scaled_visit_count']])
+  13. Print data to display cluster assignments
+  14. Save data.to_excel(output_file, index=False)
+  15. Visualize clustering:
+         plt.figure(figsize=(8,5))
+         plt.scatter(data['point'], data['SUM'], c=data['cluster'], cmap='viridis', s=100)
+         plt.title('K-means Clustering of Points by Visit Count')
+         plt.xlabel('Point')
+         plt.ylabel('Visit Count')
+         plt.colorbar(label='Cluster')
+         plt.grid()
+         plt.show()
+
+Output:
+  - Excel file containing point, SUM, scaled_visit_count, and cluster assignment
+  - Elbow curve (Inertia vs. k)
+  - Silhouette score curve (Score vs. k)
+  - Scatter plot of points colored by cluster
+
+Notes:
+  - Standardization ensures equal variance contribution.
+  - Elbow method identifies diminishing returns of within-cluster variance.
+  - Silhouette score validates optimal k via cluster cohesion and separation.
+  - Random_state ensures reproducibility.
+  - Resulting clusters indicate viewpoint popularity levels (e.g., low, medium, high).
